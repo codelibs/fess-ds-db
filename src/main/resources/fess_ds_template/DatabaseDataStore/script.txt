@@ -1,0 +1,3 @@
+url=doc_url
+title=title
+content=content
