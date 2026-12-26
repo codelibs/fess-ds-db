@@ -18,6 +18,10 @@ package org.codelibs.fess.ds.db;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -174,4 +178,54 @@ public class PostgreSqlDataStoreTest extends AbstractDatabaseDataStoreTestCase {
         assertNoRowFailure();
         assertEquals(1, docs.size());
     }
+
+    /**
+     * The driver ignores the fetch size while auto-commit is on and receives the
+     * whole result set before the first row. A sequence shows how many rows the
+     * server has produced by then.
+     */
+    @Test
+    public void test_fetchSizeReadsTheResultSetInBatches() throws Exception {
+        execute("DROP SEQUENCE IF EXISTS produced");
+        execute("CREATE SEQUENCE produced");
+
+        final DataStoreParams paramMap = params("SELECT nextval('produced') AS id FROM generate_series(1, 100)");
+        paramMap.put("fetch_size", "10");
+
+        final List<Long> producedAtEachRow = new ArrayList<>();
+        final List<Map<String, Object>> docs = new ArrayList<>();
+        dataStore.storeData(newConfig(), new CapturingCallback(docs, dataMap -> {
+            producedAtEachRow.add(queryLong("SELECT last_value FROM produced"));
+            return false;
+        }), paramMap, scripts("url", "id"), new HashMap<>());
+
+        assertNoRowFailure();
+        assertEquals(100, docs.size());
+        assertEquals(Long.valueOf(10L), producedAtEachRow.get(0));
+    }
+
+    /** Auto-commit is off with a fetch size, so SQL which writes has to be committed. */
+    @Test
+    public void test_writingSqlIsCommittedWithFetchSize() throws Exception {
+        execute("CREATE TABLE doc (id INT PRIMARY KEY)");
+
+        final DataStoreParams paramMap = params("INSERT INTO doc VALUES (1) RETURNING id");
+        paramMap.put("fetch_size", "10");
+
+        final List<Map<String, Object>> docs = runStoreData(paramMap, scripts("url", "id"));
+
+        assertNoRowFailure();
+        assertEquals(1, docs.size());
+        assertEquals(1L, queryLong("SELECT count(*) FROM doc"));
+    }
+
+    private long queryLong(final String sql) {
+        try (Connection con = connect(); Statement stmt = con.createStatement(); ResultSet rs = stmt.executeQuery(sql)) {
+            rs.next();
+            return rs.getLong(1);
+        } catch (final Exception e) {
+            throw new AssertionError(sql, e);
+        }
+    }
+
 }
