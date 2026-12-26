@@ -18,10 +18,13 @@ package org.codelibs.fess.ds.db;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import org.codelibs.fess.entity.DataStoreParams;
+import org.codelibs.fess.exception.DataStoreCrawlingException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
 import org.testcontainers.containers.MySQLContainer;
@@ -136,4 +139,22 @@ public class MySqlDataStoreTest extends AbstractDatabaseDataStoreTestCase {
         assertNoRowFailure();
         assertEquals(50, docs.size());
     }
+
+    /** MySQL refuses to commit while a streaming result set still has rows to read. */
+    @Test
+    public void test_abortWhileStreamingEndsNormally() throws Exception {
+        execute("CREATE TABLE doc (id INT PRIMARY KEY)");
+        execute("INSERT INTO doc VALUES (1), (2), (3)");
+
+        final DataStoreParams paramMap = params("SELECT id FROM doc ORDER BY id");
+        paramMap.put("fetch_size", "MIN_VALUE");
+
+        final List<Map<String, Object>> docs = new ArrayList<>();
+        dataStore.storeData(newConfig(), new CapturingCallback(docs, dataMap -> {
+            throw new DataStoreCrawlingException("1", "abort", new IllegalStateException(), true);
+        }), paramMap, scripts("url", "id"), new HashMap<>());
+
+        assertEquals(1, failureUrlService.urls.size());
+    }
+
 }

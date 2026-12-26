@@ -344,9 +344,13 @@ public class DatabaseDataStore extends AbstractDataStore {
                             queryTimeout, e);
                 }
             }
+            boolean commitRequired = false;
             if (fetchSize != null) {
                 try {
                     stmt.setFetchSize(fetchSize);
+                    // PostgreSQL ignores the fetch size while auto-commit is on
+                    con.setAutoCommit(false);
+                    commitRequired = true;
                 } catch (final SQLException e) {
                     // The fetch size is a tuning hint, and it is driver specific: MIN_VALUE
                     // means row-by-row streaming on MySQL and is rejected outright by
@@ -445,6 +449,11 @@ public class DatabaseDataStore extends AbstractDataStore {
                 if (readInterval > 0) {
                     sleep(readInterval);
                 }
+            }
+            if (commitRequired) {
+                // MySQL refuses to commit while a streaming result set is open
+                rs.close();
+                con.commit();
             }
         } catch (final DataStoreException e) {
             // Already carries a message that says what went wrong. Relabelling it as a
